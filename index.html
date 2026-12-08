@@ -1,0 +1,306 @@
+<!doctype html>
+<html lang="pt-BR">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Trilha · protótipo</title>
+<style>
+  @font-face { font-family: Placa; src: url(pixel.ttf); }
+  body { margin: 0; overflow: hidden; font: 14px system-ui, sans-serif; color: #1d1c26; }
+  canvas { display: block; image-rendering: pixelated; }
+  header { position: fixed; inset: 0 0 auto 0; display: flex; flex-wrap: wrap; gap: 16px; align-items: center; padding: 10px 16px; background: #fff; border-bottom: 3px solid #2b2233; }
+  header b { color: #4a3fd1; font-size: 18px; }
+  #dica { position: fixed; left: 50%; bottom: 20px; transform: translateX(-50%); padding: 10px 18px; background: #fff4d6; border: 3px solid #2b2233; font-weight: 700; white-space: nowrap; }
+  select, button, textarea { font: inherit; }
+  dialog { width: min(520px, 90vw); border: 3px solid #2b2233; background: #fff4d6; padding: 20px; }
+  dialog h2 { margin: 0 0 12px; }
+  input[type=text] { box-sizing: border-box; width: 100%; margin: 6px 0 12px; padding: 8px 10px; font: inherit; }
+  textarea { box-sizing: border-box; width: 100%; height: 180px; margin: 6px 0 12px; padding: 10px; }
+  fieldset { border: 0; padding: 0; margin: 0 0 12px; display: flex; gap: 16px; }
+</style>
+<canvas aria-label="Cidade de estudos. Use o seletor Abrir tópico para acessar sem dirigir."></canvas>
+<header>
+  <b>Trilha</b><span>Cidade Programação</span>
+  <label>Abrir tópico <select id="ir"><option value="">escolha…</option></select></label>
+  <button id="novo" type="button">+ Novo tópico</button>
+  <label>Horário <select id="hora"><option value="">pelo relógio</option><option value="manha">manhã</option><option value="dia">dia</option><option value="noite">noite</option></select></label>
+</header>
+<div id="dica" role="status"></div>
+<dialog id="topico">
+  <form method="dialog">
+    <h2></h2>
+    <fieldset aria-label="Andamento">
+      <label><input type="radio" name="estado" value="sei"> Já sei</label>
+      <label><input type="radio" name="estado" value="est"> Estudando</label>
+      <label><input type="radio" name="estado" value="falta"> A estudar</label>
+    </fieldset>
+    <label>Nome na placa (apelido, opcional)<input type="text" id="apelido" maxlength="14"></label>
+    <label>Anotações<textarea></textarea></label>
+    <button>Voltar para a cidade (Esc)</button>
+  </form>
+</dialog>
+<dialog id="criar">
+  <form method="dialog">
+    <h2>Novo tópico</h2>
+    <label>Nome<input type="text" id="nome" required maxlength="60" placeholder="Ex.: Direito administrativo"></label>
+    <label>Nome na placa (apelido, opcional)<input type="text" id="nick" maxlength="14" placeholder="Ex.: Dir. Adm."></label>
+    <button value="ok">Construir</button> <button value="" formnovalidate>Cancelar</button>
+  </form>
+</dialog>
+<script>
+const S = 2, PX = 292, PY = 324, COLS = 3, ROWS = 2, W = COLS * PX + 40, H = ROWS * PY + 40, K = '#2b2233';
+const $ = q => document.querySelector(q);
+// o navegador pode bloquear o armazenamento: o jogo segue, só não salva
+const store = (() => {
+  try { return localStorage; } catch {
+    $('header').insertAdjacentHTML('beforeend', '<strong role="alert">Seu navegador bloqueou o armazenamento: nada será salvo.</strong>');
+    const m = new Map();
+    return { getItem: k => m.get(k) ?? null, setItem: (k, v) => m.set(k, String(v)), removeItem: k => m.delete(k) };
+  }
+})();
+const cv = $('canvas'), g = cv.getContext('2d'), dlg = $('#topico'), criar = $('#criar');
+
+// [nome, nível (casa/sobrado/prédio), estado, telhado, quarteirão x, y, terreno coluna, linha]
+const topics = [
+  ['Closures', 2, 'sei', 'tijolo', 1, 0, 0, 0], ['Promises', 3, 'sei', 'azul', 1, 0, 1, 0], ['Componentes', 2, 'sei', 'roxo', 1, 0, 3, 0],
+  ['Hooks', 3, 'est', 'tijolo', 1, 0, 1, 1], ['Módulos', 1, 'est', 'tijolo', 1, 0, 0, 2], ['Modelagem', 2, 'est', 'azul', 1, 0, 3, 2],
+  ['Rotas', 1, 'falta', 'tijolo', 1, 0, 2, 3], ['SQL: joins', 1, 'falta', 'azul', 1, 0, 3, 3], ['Funções', 2, 'sei', 'roxo', 0, 0, 2, 0],
+  ['Testes', 1, 'falta', 'azul', 0, 0, 3, 1], ['Git', 3, 'sei', 'azul', 0, 1, 3, 0], ['Estruturas de dados', 2, 'est', 'tijolo', 2, 1, 1, 1],
+];
+const lotXY = (bx, by, c, r) => [bx * PX + 46 + c * 56 + (c > 1 ? 16 : 0) + 28, by * PY + 46 + r * 64 + (r > 1 ? 16 : 0) + 61];
+const make = ([name, level, state, roof, bx, by, c, r]) => {
+  const t = { name, level, roof, state: store.getItem('estado:' + name) || state };
+  t.w = [42, 46, 48][level - 1]; t.wallH = [23, 34, 45][level - 1]; t.roofH = [10, 11, 7][level - 1];
+  [t.x, t.y] = lotXY(bx, by, c, r);                             // centro e base
+  t.nick = store.getItem('apelido:' + name) || '';
+  return t;
+};
+const created = JSON.parse(store.getItem('novos') || '[]');
+topics.push(...created);
+topics.splice(0, topics.length, ...topics.map(make));
+const trees = [];
+for (let bx = 0; bx < COLS; bx++) for (let by = 0; by < ROWS; by++) for (let r = 0; r < 4; r++) for (let c = 0; c < 4; c++) {
+  const x = bx * PX + 46 + c * 56 + (c > 1 ? 16 : 0) + 28, y = by * PY + 46 + r * 64 + (r > 1 ? 16 : 0) + 50;
+  if ((c * 3 + r * 5 + bx + by) % 3 === 0 && !topics.some(t => t.x === x && Math.abs(t.y - y) < 20)) trees.push({ x: x + (r % 2) * 10 - 5, y });
+}
+
+/* ---------- horário e sprites ---------- */
+const periodOf = h => h >= 5 && h < 12 ? 'manha' : h >= 12 && h < 18 ? 'dia' : 'noite';
+const period = () => $('#hora').value || periodOf(new Date().getHours());
+const TINT = { manha: [1.06, .94, .88], dia: [1, 1, 1], noite: [.36, .40, .66] };
+const LIGHTS = ['#ffd25e', '#ffe27a', '#fff3b0'];
+const tint = (c, p) => p === 'dia' || (p === 'noite' && LIGHTS.includes(c)) ? c :
+  `rgb(${TINT[p].map((m, i) => Math.min(255, parseInt(c.slice(1 + i * 2, 3 + i * 2), 16) * m)).join()})`;
+const cache = new Map();
+function sprite(key, w, h, draw) {
+  const p = period(), id = key + p;
+  if (!cache.has(id)) {
+    const c = Object.assign(document.createElement('canvas'), { width: w, height: h }), x = c.getContext('2d');
+    const r = (a, b, cw, ch, col) => { x.fillStyle = tint(col, p); x.fillRect(a, b, cw, ch); };
+    const o = (a, b, cw, ch, col) => { r(a, b, cw, ch, K); r(a + 1, b + 1, cw - 2, ch - 2, col); };
+    draw(r, o); cache.set(id, c);
+  }
+  return cache.get(id);
+}
+const ROOF = { tijolo: ['#c4513f', '#9c382f'], azul: ['#4279b5', '#2f5a8c'], roxo: ['#7d5bb0', '#5c4085'] };
+function building(t) {
+  const { w, wallH, roofH, level, state } = t, top = 8 + roofH, L = 3;
+  return sprite(`b${level}${state}${t.roof}`, w + 6, roofH + wallH + 10, (r, o) => {
+    const off = state === 'falta', [c, d] = off ? ['#9b978f', '#7d7971'] : ROOF[t.roof];
+    o(L + 1, top, w - 2, wallH, off ? '#c3bfb5' : '#f0dcb4'); r(L + w - 4, top + 1, 2, wallH - 2, off ? '#a9a59c' : '#d6bd91');
+    if (level < 3) for (let i = 0; i < roofH; i++) { const n = Math.round((roofH - 1 - i) * .8); r(L - 1 + n, 8 + i, w + 2 - n * 2, 1, K); if (i && i < roofH - 1) r(L + n, 8 + i, w - n * 2, 1, i % 3 === 2 ? d : c); }
+    else { o(L, 8, w, roofH + 1, c); r(L + 1, 8 + roofH - 3, w - 2, 2, d); o(L + 8, 4, 9, 5, d); }
+    const glass = state === 'sei' ? '#ffd25e' : off ? '#6f7480' : '#8cc4e4';
+    const pane = (x, y) => { o(x, y, 5, 7, glass); r(x + 1, y + 1, 1, 1, state === 'sei' ? '#fff3b0' : '#ffffff'); };
+    const cols = level === 3 ? 4 : 3;
+    for (let j = 0; j < level - 1; j++) for (let i = 0; i < cols; i++) pane(L + 6 + Math.round(i * (w - 17) / (cols - 1)), top + 13 + j * 11);
+    const low = top + wallH - 10;
+    pane(L + 6, low); pane(L + w - 11, low);
+    o(L + w / 2 - 3, low, 7, 10, off ? '#6e665c' : '#8a5a38');
+    if (state === 'sei') { r(L + w - 8, 0, 1, level === 3 ? 8 : 12, K); r(L + w - 7, 0, 7, 4, '#2fae6f'); }
+    if (state === 'est') { for (const x of [0, w + 4]) r(x, top + 12, 2, wallH - 12, '#a86f2c'); for (let y = top + wallH - 3; y > top + 12; y -= 11) { r(0, y, w + 6, 1, '#e8a83a'); r(0, y + 1, w + 6, 1, '#a86f2c'); } }
+    o(L + 2, top + 1, w - 4, 10, '#fff4d6');
+    r(L, top + wallH, w, 2, '#4f7f38');
+  });
+}
+const tree = () => sprite('arvore', 14, 20, (r, o) => { o(5, 12, 4, 8, '#8a5a38'); o(2, 1, 10, 14, '#3f8a45'); o(0, 4, 14, 8, '#3f8a45'); r(2, 4, 10, 8, '#3f8a45'); r(3, 3, 4, 3, '#5aab54'); });
+const person = step => sprite('eu' + step, 10, 16, (r, o) => { o(1, 0, 8, 8, '#e8b48c'); r(2, 1, 6, 2, '#4a2f24'); r(3, 4, 1, 1, K); r(6, 4, 1, 1, K); o(1, 7, 8, 6, '#e2463b'); r(2, 13, 2, step ? 2 : 3, K); r(6, 13, 2, step ? 3 : 2, K); });
+function carSprite(dir, driver) {
+  const side = dir === 'left' || dir === 'right';
+  return sprite('carro' + dir + driver, side ? 28 : 18, side ? 18 : 24, (r, o) => {
+    if (side) {
+      const m = (x, w) => dir === 'right' ? x : 28 - x - w;       // espelha para a esquerda
+      o(7, 0, 14, 9, '#bfe6f7');
+      if (driver) { r(m(11, 5), 2, 5, 5, '#e8b48c'); r(m(11, 5), 1, 5, 2, '#4a2f24'); }
+      o(1, 7, 26, 8, '#e2463b'); r(2, 12, 24, 2, '#b02f2c'); r(m(24, 2), 9, 2, 2, '#ffe27a');
+      for (const x of [4, 18]) { o(m(x, 7), 11, 7, 7, '#3a3346'); r(m(x + 2, 3), 13, 3, 3, '#c9c2b0'); }
+    } else {
+      for (const x of [0, 14]) for (const y of [5, 16]) o(x, y, 4, 7, '#3a3346');
+      o(2, 1, 14, 22, '#e2463b'); o(4, dir === 'down' ? 8 : 6, 10, 8, '#bfe6f7');
+      if (driver) { r(7, dir === 'down' ? 10 : 8, 4, 4, '#e8b48c'); r(7, dir === 'down' ? 9 : 8, 4, dir === 'down' ? 2 : 4, '#4a2f24'); }
+      const light = dir === 'down' ? '#ffe27a' : '#ff9a8a';
+      r(4, 20, 3, 2, light); r(11, 20, 3, 2, light);
+    }
+  });
+}
+const ground = () => sprite('chao', W, H, r => {
+  r(0, 0, W, H, '#79b851');
+  for (let i = 0; i < 9000; i++) r((i * 97) % W, (i * 53 + i * i) % H, 1, 2, i % 3 ? '#6aa646' : '#8fcb62');
+  for (let i = 0; i <= COLS; i++) r(i * PX - 6, 0, 52, H, '#c9c2b0');
+  for (let j = 0; j <= ROWS; j++) r(0, j * PY - 6, W, 52, '#c9c2b0');
+  for (let i = 0; i < COLS; i++) for (let j = 0; j < ROWS; j++) { r(i * PX + 158, j * PY + 46, 16, 272, '#c9c2b0'); r(i * PX + 46, j * PY + 174, 240, 16, '#c9c2b0'); }
+  for (let i = 0; i <= COLS; i++) r(i * PX, 0, 40, H, '#5d5c6b');
+  for (let j = 0; j <= ROWS; j++) r(0, j * PY, W, 40, '#5d5c6b');
+  for (let j = 0; j <= ROWS; j++) for (let x = 4; x < W; x += 20) if (x % PX > 36 && x % PX < PX - 14) r(x, j * PY + 19, 10, 2, '#f2dc8c');
+  for (let i = 0; i <= COLS; i++) for (let y = 4; y < H; y += 20) if (y % PY > 36 && y % PY < PY - 14) r(i * PX + 19, y, 2, 10, '#f2dc8c');
+});
+
+/* ---------- movimento ---------- */
+const lane = (v, p) => v % p >= 9 && v % p <= 31;
+const inWorld = (x, y) => x >= 6 && y >= 8 && x <= W - 6 && y <= H - 2;
+const onRoad = (x, y) => inWorld(x, y) && (lane(x, PX) || lane(y, PY));
+const walkable = (x, y) => inWorld(x, y) && !topics.some(t => Math.abs(x - t.x) < t.w / 2 + 3 && y > t.y - t.wallH && y < t.y - 1);
+const car = { x: 312, y: 150, dir: 'down' };
+const me = { x: 312, y: 150, driving: true, moving: false };
+// primeiro terreno livre, começando pelo quarteirão central
+function freeLot() {
+  for (const [bx, by] of [[1, 0], [0, 0], [2, 0], [0, 1], [1, 1], [2, 1]])
+    for (let r = 0; r < 4; r++) for (let c = 0; c < 4; c++) {
+      const [x, y] = lotXY(bx, by, c, r);
+      if (!topics.some(t => t.x === x && t.y === y)) return [bx, by, c, r];
+    }
+}
+function addTopic(name, nick) {
+  const lot = freeLot();
+  if (!lot || !name || topics.some(t => t.name.toLowerCase() === name.toLowerCase())) return null;
+  const row = [name, 1, 'falta', 'azul', ...lot];
+  if (nick) store.setItem('apelido:' + name, nick);
+  created.push(row); store.setItem('novos', JSON.stringify(created));
+  const t = make(row); topics.push(t);
+  $('#ir').add(new Option(name, topics.length - 1));
+  if (!me.driving && !walkable(me.x, me.y)) me.y = t.y + 5;
+  return t;
+}
+const doorAt = () => !me.driving && topics.find(t => Math.abs(me.x - t.x) <= 10 && me.y >= t.y - 1 && me.y <= t.y + 10);
+
+function move(dx, dy, dist) {
+  me.moving = !!(dx || dy);
+  const who = me.driving ? car : me, ok = me.driving ? onRoad : walkable;
+  if (dx && ok(who.x + dx * dist, who.y)) { who.x += dx * dist; if (me.driving) car.dir = dx > 0 ? 'right' : 'left'; }
+  else if (dy && ok(who.x, who.y + dy * dist)) { who.y += dy * dist; if (me.driving) car.dir = dy > 0 ? 'down' : 'up'; }
+  if (me.driving) { me.x = car.x; me.y = car.y; }
+}
+function toggleCar() {
+  if (me.driving) {
+    me.driving = false;
+    // desce do lado do quarteirão, na calçada
+    const side = car.dir === 'up' || car.dir === 'down';
+    const spot = [24, -24].map(d => side ? [car.x + d, car.y] : [car.x, car.y + d]).find(p => walkable(...p));
+    if (spot) [me.x, me.y] = spot;
+  } else if (Math.hypot(me.x - car.x, me.y - car.y) < 32) { me.driving = true; me.x = car.x; me.y = car.y; }
+}
+
+/* ---------- tópico ---------- */
+let open = null;
+function openTopic(t) {
+  open = t; keys.clear();
+  $('#topico h2').textContent = t.name;
+  $(`input[value=${t.state}]`).checked = true;
+  $('#apelido').value = t.nick;
+  $('textarea').value = store.getItem('nota:' + t.name) || '';
+  dlg.showModal();
+}
+$('#apelido').oninput = e => { open.nick = e.target.value.trim(); store.setItem('apelido:' + open.name, open.nick); };
+$('#novo').onclick = e => { e.target.blur(); keys.clear(); $('#criar form').reset(); criar.returnValue = ''; criar.showModal(); };
+criar.onclose = () => {
+  if (criar.returnValue !== 'ok') return;
+  const name = $('#nome').value.trim(), t = addTopic(name, $('#nick').value.trim());
+  if (!t) alert(name ? 'Já existe um tópico com esse nome, ou a cidade está cheia.' : 'Digite o nome do tópico.');
+  else alert(`"${t.name}" foi construído no primeiro terreno livre.`);
+};
+$('textarea').oninput = e => store.setItem('nota:' + open.name, e.target.value);
+$('fieldset').onchange = e => { open.state = e.target.value; store.setItem('estado:' + open.name, open.state); };
+topics.forEach((t, i) => $('#ir').add(new Option(t.name, i)));
+$('#ir').onchange = e => { const t = topics[e.target.value]; e.target.value = ''; e.target.blur(); if (t) openTopic(t); };
+$('#hora').onchange = e => e.target.blur();
+
+/* ---------- teclado ---------- */
+const keys = new Set();
+const DIRS = { arrowleft: [-1, 0], a: [-1, 0], arrowright: [1, 0], d: [1, 0], arrowup: [0, -1], w: [0, -1], arrowdown: [0, 1], s: [0, 1] };
+addEventListener('keydown', e => {
+  if (dlg.open || criar.open || /SELECT|BUTTON/.test(e.target.tagName)) return;
+  const k = e.key.toLowerCase();
+  if (DIRS[k]) { keys.add(k); e.preventDefault(); }
+  if (k === 'e' && !e.repeat) toggleCar();
+  if (k === 'enter' && doorAt()) { e.preventDefault(); openTopic(doorAt()); }
+});
+addEventListener('keyup', e => keys.delete(e.key.toLowerCase()));
+addEventListener('blur', () => keys.clear());
+
+/* ---------- desenho ---------- */
+function draw(now) {
+  const vw = cv.width, vh = cv.height;
+  const clamp = (v, max) => max < 0 ? max / 2 : Math.max(0, Math.min(v, max));
+  const camX = Math.round(clamp(me.x - vw / S / 2, W - vw / S)), camY = Math.round(clamp(me.y - vh / S / 2, H + 30 - vh / S) - (me.y < vh / S / 2 ? 30 : 0));
+  g.imageSmoothingEnabled = false;
+  g.fillStyle = tint('#79b851', period()); g.fillRect(0, 0, vw, vh);
+  const blit = (img, x, y) => g.drawImage(img, Math.round(x - camX) * S, Math.round(y - camY) * S, img.width * S, img.height * S);
+  blit(ground(), 0, 0);
+  const things = [
+    ...trees.filter(a => !topics.some(t => Math.abs(t.x - a.x) < 12 && Math.abs(t.y - a.y) < 20)).map(t => ({ y: t.y, f: () => blit(tree(), t.x - 7, t.y - 20) })),
+    ...topics.map(t => ({ y: t.y, f: () => {
+      const img = building(t), x = t.x - img.width / 2, y = t.y - img.height;
+      blit(img, x, y);
+      g.font = '600 12px Placa, system-ui'; g.textAlign = 'center'; g.textBaseline = 'middle';
+      g.fillStyle = period() === 'noite' ? '#fff' : '#1d1c26';
+      let label = t.nick || t.name; const max = (t.w - 8) * S;
+      while (g.measureText(label).width > max) label = label.replace(/.…?$/, '…');
+      g.fillText(label, (t.x - camX) * S, (y + 8 + t.roofH + 6 - camY) * S);
+    } })),
+    { y: car.y + 8, f: () => { const img = carSprite(car.dir, me.driving); blit(img, car.x - img.width / 2, car.y - img.height / 2); } },
+  ];
+  if (!me.driving) things.push({ y: me.y, f: () => blit(person(me.moving && now % 300 < 150 ? 1 : 0), me.x - 5, me.y - 16) });
+  things.sort((a, b) => a.y - b.y).forEach(t => t.f());
+  const door = doorAt();
+  const text = door ? `${door.name} · Enter para entrar`
+    : me.driving ? 'Setas ou WASD para dirigir · E para descer'
+    : Math.hypot(me.x - car.x, me.y - car.y) < 32 ? 'E para entrar no carro' : 'Vá até a porta de um tópico';
+  if ($('#dica').textContent !== text) $('#dica').textContent = text;
+}
+let last = 0;
+function frame(now) {
+  const dt = Math.min(50, now - last) / 1000; last = now;
+  const k = [...keys].pop(), [dx, dy] = dlg.open || criar.open || !k ? [0, 0] : DIRS[k];
+  move(dx, dy, dt * (me.driving ? 130 : 60));
+  draw(now);
+  requestAnimationFrame(frame);
+}
+const resize = () => { cv.width = innerWidth; cv.height = innerHeight; };
+addEventListener('resize', resize); resize();
+
+/* ---------- autoteste: abrir com ?teste ---------- */
+const q = new URLSearchParams(location.search);
+if (q.has('hora')) $('#hora').value = q.get('hora');
+if (q.has('teste')) {
+  const check = (ok, msg) => { if (!ok) fails.push(msg); }, fails = [];
+  check(periodOf(5) === 'manha' && periodOf(12) === 'dia' && periodOf(18) === 'noite' && periodOf(4) === 'noite', 'horários');
+  const go = (dx, dy, n) => { for (let i = 0; i < n; i++) move(dx, dy, 1); };
+  go(1, 0, 100); check(car.x <= 323, 'carro saiu da rua');
+  go(0, 1, 70); toggleCar(); check(!me.driving && walkable(me.x, me.y), 'descer do carro');
+  const hooks = topics.find(t => t.name === 'Hooks');
+  go(0, Math.sign(hooks.y + 5 - me.y), Math.abs(hooks.y + 5 - me.y)); go(Math.sign(hooks.x - me.x), 0, Math.abs(hooks.x - me.x));
+  check(doorAt() === hooks, `chegar na porta de Hooks (${me.x},${me.y})`);
+  go(0, -1, 30); check(me.y >= hooks.y - 2, 'atravessou a parede');
+  openTopic(hooks); check(dlg.open && $('#topico h2').textContent === 'Hooks', 'abrir tópico'); dlg.close();
+  go(0, 1, 5);
+  const before = store.getItem('novos'), n = topics.length;
+  const novo = addTopic('Direito administrativo', 'Dir. Adm.');
+  check(novo && novo.nick === 'Dir. Adm.' && topics.length === n + 1, 'criar tópico com apelido');
+  check(!addTopic('hooks', ''), 'nome repetido');
+  // o teste não deixa dados salvos (o tópico segue na tela até recarregar)
+  created.pop(); before === null ? store.removeItem('novos') : store.setItem('novos', before);
+  store.removeItem('apelido:Direito administrativo');
+  document.title = fails.length ? 'FALHOU: ' + fails.join('; ') : 'TESTE OK';
+}
+requestAnimationFrame(frame);
+</script>
+</html>
