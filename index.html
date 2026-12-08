@@ -10,21 +10,32 @@
   header { position: fixed; inset: 0 0 auto 0; display: flex; flex-wrap: wrap; gap: 16px; align-items: center; padding: 10px 16px; background: #fff; border-bottom: 3px solid #2b2233; }
   header b { color: #4a3fd1; font-size: 18px; }
   #dica { position: fixed; left: 50%; bottom: 20px; transform: translateX(-50%); padding: 10px 18px; background: #fff4d6; border: 3px solid #2b2233; font-weight: 700; white-space: nowrap; }
+  #obra { position: fixed; left: 50%; bottom: 76px; transform: translateX(-50%); display: flex; gap: 10px; }
+  #obra[hidden] { display: none; }
+  #obra button { padding: 8px 16px; background: #fff; border: 3px solid #2b2233; font-weight: 700; white-space: nowrap; }
   select, button, textarea { font: inherit; }
   dialog { width: min(520px, 90vw); border: 3px solid #2b2233; background: #fff4d6; padding: 20px; }
   dialog h2 { margin: 0 0 12px; }
   input[type=text] { box-sizing: border-box; width: 100%; margin: 6px 0 12px; padding: 8px 10px; font: inherit; }
   textarea { box-sizing: border-box; width: 100%; height: 180px; margin: 6px 0 12px; padding: 10px; }
+  fieldset[hidden], section[hidden] { display: none; }
+  ul { list-style: none; padding: 0; margin: 0 0 8px; max-height: 30vh; overflow: auto; }
+  li, .linha { display: flex; gap: 8px; align-items: center; margin-bottom: 6px; }
+  li span { flex: 1; overflow-wrap: anywhere; }
+  .linha input[type=text] { margin: 0; }
+  dialog { max-height: 90vh; }
   fieldset { border: 0; padding: 0; margin: 0 0 12px; display: flex; gap: 16px; }
 </style>
 <canvas aria-label="Cidade de estudos. Use o seletor Abrir tópico para acessar sem dirigir."></canvas>
 <header>
-  <b>Trilha</b><span>Cidade Programação</span>
-  <label>Abrir tópico <select id="ir"><option value="">escolha…</option></select></label>
-  <button id="novo" type="button">+ Novo tópico</button>
+  <b>Trilha</b><label>Cidade <select id="cidade"></select></label>
+  <button id="novacidade" type="button">+ Nova cidade</button>
+  <label><span id="abrir">Abrir tópico</span> <select id="ir"><option value="">escolha…</option></select></label>
+  <button id="novo" type="button">🔨 Construir</button>
   <label>Horário <select id="hora"><option value="">pelo relógio</option><option value="manha">manhã</option><option value="dia">dia</option><option value="noite">noite</option></select></label>
 </header>
 <div id="dica" role="status"></div>
+<div id="obra" hidden><button id="auto">Escolher por mim</button><button id="cancelar">Cancelar (Esc)</button></div>
 <dialog id="topico">
   <form method="dialog">
     <h2></h2>
@@ -33,30 +44,66 @@
       <label><input type="radio" name="estado" value="est"> Estudando</label>
       <label><input type="radio" name="estado" value="falta"> A estudar</label>
     </fieldset>
+    <section id="tarefas" hidden>
+      <ul></ul>
+      <div class="linha"><input type="text" id="tarefa" maxlength="80" placeholder="Nova tarefa" aria-label="Nova tarefa"><button type="button" id="add">Adicionar</button></div>
+      <p role="status"></p>
+    </section>
     <label>Nome na placa (apelido, opcional)<input type="text" id="apelido" maxlength="14"></label>
-    <label>Anotações<textarea></textarea></label>
-    <button>Voltar para a cidade (Esc)</button>
+    <label><span id="notas">Anotações</span><textarea></textarea></label>
+    <button value="">Voltar para a cidade (Esc)</button> <button value="mover">Mudar de lugar</button>
   </form>
 </dialog>
 <dialog id="criar">
   <form method="dialog">
-    <h2>Novo tópico</h2>
+    <h2 id="titulonovo">Novo tópico</h2>
     <label>Nome<input type="text" id="nome" required maxlength="60" placeholder="Ex.: Direito administrativo"></label>
     <label>Nome na placa (apelido, opcional)<input type="text" id="nick" maxlength="14" placeholder="Ex.: Dir. Adm."></label>
     <button value="ok">Construir</button> <button value="" formnovalidate>Cancelar</button>
+  </form>
+</dialog>
+<dialog id="cidadenova">
+  <form method="dialog">
+    <h2>Nova cidade</h2>
+    <label>Para que é a cidade?<input type="text" id="nomecidade" required maxlength="40" placeholder="Ex.: Concurso TRT, App de delivery"></label>
+    <fieldset aria-label="Padrão">
+      <label><input type="radio" name="tipo" value="estudos" checked> Estudos</label>
+      <label><input type="radio" name="tipo" value="projetos"> Projeto</label>
+    </fieldset>
+    <button value="ok">Criar</button> <button value="" formnovalidate>Cancelar</button>
   </form>
 </dialog>
 <script>
 const S = 2, PX = 292, PY = 324, COLS = 3, ROWS = 2, W = COLS * PX + 40, H = ROWS * PY + 40, K = '#2b2233';
 const $ = q => document.querySelector(q);
 // o navegador pode bloquear o armazenamento: o jogo segue, só não salva
-const store = (() => {
+const raw = (() => {
   try { return localStorage; } catch {
     $('header').insertAdjacentHTML('beforeend', '<strong role="alert">Seu navegador bloqueou o armazenamento: nada será salvo.</strong>');
     const m = new Map();
-    return { getItem: k => m.get(k) ?? null, setItem: (k, v) => m.set(k, String(v)), removeItem: k => m.delete(k) };
+    return { blocked: true, getItem: k => m.get(k) ?? null, setItem: (k, v) => m.set(k, String(v)), removeItem: k => m.delete(k) };
   }
 })();
+const q = new URLSearchParams(location.search);
+const cities = [{ id: 'p', name: 'Programação', type: 'estudos' }, { id: 'ex', name: 'Site novo (exemplo)', type: 'projetos' },
+  ...JSON.parse(raw.getItem('cidades') || '[]')];
+const CITY = cities.find(c => c.id === q.get('cidade')) || cities[0], PROJECT = CITY.type === 'projetos';
+const PRE = CITY.id === 'p' ? '' : CITY.id + ':';
+const store = { getItem: k => raw.getItem(PRE + k), setItem: (k, v) => raw.setItem(PRE + k, v), removeItem: k => raw.removeItem(PRE + k) };
+
+/* ---- projetos: a construção é um grupo, as tarefas são as janelas ---- */
+const MAX = 20;
+const levelOf = n => n <= 5 ? 1 : n <= 10 ? 2 : 3;
+const stateOf = tasks => tasks.length && tasks.every(k => k.s === 'sei') ? 'sei' : tasks.some(k => k.s !== 'falta') ? 'est' : 'falta';
+function shape(t) {
+  if (PROJECT) { t.level = levelOf(t.tasks.length); t.state = stateOf(t.tasks); }
+  t.w = [42, 46, 48][t.level - 1]; t.roofH = [10, 11, 7][t.level - 1];
+  t.wallH = (PROJECT ? [31, 39, 47] : [23, 34, 45])[t.level - 1];
+  return t;
+}
+// exemplo: s = feita, e = fazendo, f = a fazer
+const SAMPLE = { Login: 'sef', Pagamento: 'sssseeff', Painel: 'sssssseeefffff', 'Landing page': 'sssss' };
+const sampleTasks = name => [...(SAMPLE[name] || '')].map((c, i) => ({ name: 'Tarefa ' + (i + 1), s: { s: 'sei', e: 'est', f: 'falta' }[c] }));
 const cv = $('canvas'), g = cv.getContext('2d'), dlg = $('#topico'), criar = $('#criar');
 
 // [nome, nível (casa/sobrado/prédio), estado, telhado, quarteirão x, y, terreno coluna, linha]
@@ -69,11 +116,15 @@ const topics = [
 const lotXY = (bx, by, c, r) => [bx * PX + 46 + c * 56 + (c > 1 ? 16 : 0) + 28, by * PY + 46 + r * 64 + (r > 1 ? 16 : 0) + 61];
 const make = ([name, level, state, roof, bx, by, c, r]) => {
   const t = { name, level, roof, state: store.getItem('estado:' + name) || state };
-  t.w = [42, 46, 48][level - 1]; t.wallH = [23, 34, 45][level - 1]; t.roofH = [10, 11, 7][level - 1];
-  [t.x, t.y] = lotXY(bx, by, c, r);                             // centro e base
+  if (PROJECT) t.tasks = JSON.parse(store.getItem('tarefas:' + name) || 'null') || sampleTasks(name);
+  shape(t);
+  t.lot = JSON.parse(store.getItem('lugar:' + name) || 'null') || [bx, by, c, r];
+  [t.x, t.y] = lotXY(...t.lot);                             // centro e base
   t.nick = store.getItem('apelido:' + name) || '';
   return t;
 };
+if (CITY.id !== 'p') topics.splice(0, topics.length, ...(CITY.id === 'ex' ? Object.keys(SAMPLE).map((n, i) =>
+  [n, 1, 'falta', ['azul', 'tijolo', 'roxo', 'azul'][i], 1, 0, [0, 1, 3, 1][i], [0, 0, 0, 1][i]]) : []));
 const created = JSON.parse(store.getItem('novos') || '[]');
 topics.push(...created);
 topics.splice(0, topics.length, ...topics.map(make));
@@ -104,20 +155,25 @@ function sprite(key, w, h, draw) {
 const ROOF = { tijolo: ['#c4513f', '#9c382f'], azul: ['#4279b5', '#2f5a8c'], roxo: ['#7d5bb0', '#5c4085'] };
 function building(t) {
   const { w, wallH, roofH, level, state } = t, top = 8 + roofH, L = 3;
-  return sprite(`b${level}${state}${t.roof}`, w + 6, roofH + wallH + 10, (r, o) => {
+  return sprite(`b${level}${state}${t.roof}${PROJECT ? t.tasks.map(k => k.s[1]).join('') : ''}`, w + 6, roofH + wallH + 10, (r, o) => {
     const off = state === 'falta', [c, d] = off ? ['#9b978f', '#7d7971'] : ROOF[t.roof];
     o(L + 1, top, w - 2, wallH, off ? '#c3bfb5' : '#f0dcb4'); r(L + w - 4, top + 1, 2, wallH - 2, off ? '#a9a59c' : '#d6bd91');
     if (level < 3) for (let i = 0; i < roofH; i++) { const n = Math.round((roofH - 1 - i) * .8); r(L - 1 + n, 8 + i, w + 2 - n * 2, 1, K); if (i && i < roofH - 1) r(L + n, 8 + i, w - n * 2, 1, i % 3 === 2 ? d : c); }
     else { o(L, 8, w, roofH + 1, c); r(L + 1, 8 + roofH - 3, w - 2, 2, d); o(L + 8, 4, 9, 5, d); }
     const glass = state === 'sei' ? '#ffd25e' : off ? '#6f7480' : '#8cc4e4';
     const pane = (x, y) => { o(x, y, 5, 7, glass); r(x + 1, y + 1, 1, 1, state === 'sei' ? '#fff3b0' : '#ffffff'); };
+    const low = top + wallH - 10;
+    if (PROJECT) {
+      const per = level === 3 ? 7 : 5, pw = level === 3 ? 4 : 5, gap = pw + 2, left = L + Math.round((w - per * gap + 2) / 2);
+      t.tasks.forEach((k, i) => o(left + (i % per) * gap, top + 13 + Math.floor(i / per) * 8, pw, 7, { sei: '#ffd25e', est: '#8cc4e4', falta: '#6f7480' }[k.s]));
+    } else {
     const cols = level === 3 ? 4 : 3;
     for (let j = 0; j < level - 1; j++) for (let i = 0; i < cols; i++) pane(L + 6 + Math.round(i * (w - 17) / (cols - 1)), top + 13 + j * 11);
-    const low = top + wallH - 10;
     pane(L + 6, low); pane(L + w - 11, low);
+    }
     o(L + w / 2 - 3, low, 7, 10, off ? '#6e665c' : '#8a5a38');
     if (state === 'sei') { r(L + w - 8, 0, 1, level === 3 ? 8 : 12, K); r(L + w - 7, 0, 7, 4, '#2fae6f'); }
-    if (state === 'est') { for (const x of [0, w + 4]) r(x, top + 12, 2, wallH - 12, '#a86f2c'); for (let y = top + wallH - 3; y > top + 12; y -= 11) { r(0, y, w + 6, 1, '#e8a83a'); r(0, y + 1, w + 6, 1, '#a86f2c'); } }
+    if (state === 'est') { for (const x of [0, w + 4]) r(x, top + 12, 2, wallH - 12, '#a86f2c'); for (let y = top + wallH - 3; y > (PROJECT ? top + wallH - 5 : top + 12); y -= 11) { r(0, y, w + 6, 1, '#e8a83a'); r(0, y + 1, w + 6, 1, '#a86f2c'); } }
     o(L + 2, top + 1, w - 4, 10, '#fff4d6');
     r(L, top + wallH, w, 2, '#4f7f38');
   });
@@ -161,25 +217,58 @@ const onRoad = (x, y) => inWorld(x, y) && (lane(x, PX) || lane(y, PY));
 const walkable = (x, y) => inWorld(x, y) && !topics.some(t => Math.abs(x - t.x) < t.w / 2 + 3 && y > t.y - t.wallH && y < t.y - 1);
 const car = { x: 312, y: 150, dir: 'down' };
 const me = { x: 312, y: 150, driving: true, moving: false };
-// primeiro terreno livre, começando pelo quarteirão central
-function freeLot() {
-  for (const [bx, by] of [[1, 0], [0, 0], [2, 0], [0, 1], [1, 1], [2, 1]])
-    for (let r = 0; r < 4; r++) for (let c = 0; c < 4; c++) {
-      const [x, y] = lotXY(bx, by, c, r);
-      if (!topics.some(t => t.x === x && t.y === y)) return [bx, by, c, r];
-    }
-}
-function addTopic(name, nick) {
-  const lot = freeLot();
-  if (!lot || !name || topics.some(t => t.name.toLowerCase() === name.toLowerCase())) return null;
+const LOTS = [];
+for (const [bx, by] of [[1, 0], [0, 0], [2, 0], [0, 1], [1, 1], [2, 1]])   // quarteirão central primeiro
+  for (let r = 0; r < 4; r++) for (let c = 0; c < 4; c++) LOTS.push([bx, by, c, r]);
+const freeLots = moving => LOTS.filter(l => { const [x, y] = lotXY(...l); return !topics.some(t => t !== moving && t.x === x && t.y === y); });
+const taken = name => topics.some(t => t.name.toLowerCase() === name.toLowerCase());
+const stepAside = t => { if (!me.driving && !walkable(me.x, me.y)) me.y = t.y + 5; };
+
+function addTopic(name, nick, lot = freeLots()[0]) {
+  if (!lot || !name || taken(name)) return null;
   const row = [name, 1, 'falta', 'azul', ...lot];
   if (nick) store.setItem('apelido:' + name, nick);
+  store.removeItem('lugar:' + name);
   created.push(row); store.setItem('novos', JSON.stringify(created));
   const t = make(row); topics.push(t);
   $('#ir').add(new Option(name, topics.length - 1));
-  if (!me.driving && !walkable(me.x, me.y)) me.y = t.y + 5;
+  stepAside(t);
   return t;
 }
+function moveTopic(t, lot) {
+  t.lot = lot; [t.x, t.y] = lotXY(...lot);
+  store.setItem('lugar:' + t.name, JSON.stringify(lot));
+  stepAside(t);
+}
+
+/* ---------- modo construção ---------- */
+let build = null;   // { topic (ao mudar de lugar), name, nick, ghost, lot }
+function startBuild(job) {
+  const free = freeLots(job.topic);
+  if (!free.length) return alert('A cidade está cheia.');
+  const dist = l => { const [x, y] = lotXY(...l); return Math.hypot(x - me.x, y - me.y); };
+  const ghost = job.topic || shape({ name: job.name, nick: job.nick, level: 1, state: 'falta', roof: 'azul', tasks: [] });
+  build = { ...job, ghost, lot: job.topic ? job.topic.lot : free.reduce((a, b) => dist(a) <= dist(b) ? a : b) };
+  keys.clear(); me.moving = false; $('#obra').hidden = false; $('#ir').disabled = $('#novo').disabled = true;
+}
+function endBuild() { build = null; $('#obra').hidden = true; $('#ir').disabled = $('#novo').disabled = false; document.activeElement.blur(); }
+function place(lot) {
+  build.topic ? moveTopic(build.topic, lot) : addTopic(build.name, build.nick, lot);
+  endBuild();
+}
+// setas pulam para o terreno livre mais próximo naquela direção
+function moveCursor(dx, dy) {
+  const [x, y] = lotXY(...build.lot);
+  const options = freeLots(build.topic).map(l => { const [a, b] = lotXY(...l); return { l, ahead: (a - x) * dx + (b - y) * dy, side: Math.abs((a - x) * dy) + Math.abs((b - y) * dx) }; })
+    .filter(o => o.ahead > 0).sort((p, q) => (p.ahead + p.side * 3) - (q.ahead + q.side * 3));
+  if (options[0]) build.lot = options[0].l;
+}
+const lotAt = (x, y) => freeLots(build.topic).find(l => { const [cx, base] = lotXY(...l); return Math.abs(x - cx) <= 28 && y >= base - 61 && y <= base + 3; });
+$('#auto').onclick = () => place(freeLots(build.topic)[0]);
+$('#cancelar').onclick = endBuild;
+cv.onpointermove = e => { if (build) build.lot = lotAt(e.offsetX / S + cam.x, e.offsetY / S + cam.y) || build.lot; };
+cv.onclick = e => { const l = build && lotAt(e.offsetX / S + cam.x, e.offsetY / S + cam.y); if (l) place(l); };
+
 const doorAt = () => !me.driving && topics.find(t => Math.abs(me.x - t.x) <= 10 && me.y >= t.y - 1 && me.y <= t.y + 10);
 
 function move(dx, dy, dist) {
@@ -206,19 +295,73 @@ function openTopic(t) {
   $('#topico h2').textContent = t.name;
   $(`input[value=${t.state}]`).checked = true;
   $('#apelido').value = t.nick;
+  $('#topico fieldset').hidden = PROJECT; $('#tarefas').hidden = !PROJECT;
+  if (PROJECT) renderTasks();
   $('textarea').value = store.getItem('nota:' + t.name) || '';
+  dlg.returnValue = '';
   dlg.showModal();
 }
+dlg.onclose = () => { if (open.grew && !reduced) open.anim = performance.now(); open.grew = false; if (dlg.returnValue === 'mover') startBuild({ topic: open }); };
 $('#apelido').oninput = e => { open.nick = e.target.value.trim(); store.setItem('apelido:' + open.name, open.nick); };
 $('#novo').onclick = e => { e.target.blur(); keys.clear(); $('#criar form').reset(); criar.returnValue = ''; criar.showModal(); };
 criar.onclose = () => {
   if (criar.returnValue !== 'ok') return;
-  const name = $('#nome').value.trim(), t = addTopic(name, $('#nick').value.trim());
-  if (!t) alert(name ? 'Já existe um tópico com esse nome, ou a cidade está cheia.' : 'Digite o nome do tópico.');
-  else alert(`"${t.name}" foi construído no primeiro terreno livre.`);
+  const name = $('#nome').value.trim();
+  if (!name || taken(name)) alert(name ? 'Já existe uma construção com esse nome.' : 'Digite um nome.');
+  else startBuild({ name, nick: $('#nick').value.trim() });
 };
 $('textarea').oninput = e => store.setItem('nota:' + open.name, e.target.value);
-$('fieldset').onchange = e => { open.state = e.target.value; store.setItem('estado:' + open.name, open.state); };
+$('#topico fieldset').onchange = e => { open.state = e.target.value; store.setItem('estado:' + open.name, open.state); };
+const reduced = matchMedia('(prefers-reduced-motion: reduce)').matches;
+function saveTasks() {
+  const before = open.level;
+  shape(open);
+  store.setItem('tarefas:' + open.name, JSON.stringify(open.tasks));
+  if (open.level > before) open.grew = true;
+  renderTasks();
+}
+function addTask(name) {
+  if (!name || open.tasks.length >= MAX) return false;
+  open.tasks.push({ name, s: 'falta' }); saveTasks(); return true;
+}
+function renderTasks() {
+  const full = open.tasks.length >= MAX;
+  $('#tarefas ul').replaceChildren(...open.tasks.map((k, i) => {
+    const li = document.createElement('li'), label = document.createElement('span'), s = document.createElement('select'), x = document.createElement('button');
+    label.textContent = k.name;
+    s.add(new Option('A fazer', 'falta')); s.add(new Option('Fazendo', 'est')); s.add(new Option('Feita', 'sei'));
+    s.value = k.s; s.setAttribute('aria-label', 'Andamento de ' + k.name); s.onchange = () => { k.s = s.value; saveTasks(); };
+    x.type = 'button'; x.textContent = '×'; x.setAttribute('aria-label', 'Remover ' + k.name);
+    x.onclick = () => { if (confirm('Remover "' + k.name + '"?')) { open.tasks.splice(i, 1); saveTasks(); } };
+    li.append(label, s, x); return li;
+  }));
+  $('#add').disabled = $('#tarefa').disabled = full;
+  const n = open.tasks.length;
+  $('#tarefas p').textContent = full ? 'Chegou a 20 tarefas. Construa outra casa para continuar.' : n + (n === 1 ? ' tarefa · ' : ' tarefas · ') + ['casa', 'sobrado', 'prédio'][open.level - 1];
+}
+const submitTask = () => { if (addTask($('#tarefa').value.trim())) $('#tarefa').value = ''; $('#tarefa').focus(); };
+$('#add').onclick = submitTask;
+$('#tarefa').onkeydown = e => { if (e.key === 'Enter') { e.preventDefault(); submitTask(); } };
+
+/* ---- cidades no topo ---- */
+cities.forEach(c => $('#cidade').add(new Option(c.name, c.id, false, c === CITY)));
+$('#cidade').onchange = e => location.search = '?cidade=' + e.target.value;
+$('#novacidade').onclick = e => {
+  e.target.blur();
+  if (raw.blocked) return alert('Para criar cidades, libere o armazenamento deste site no navegador.');
+  keys.clear(); $('#cidadenova form').reset(); $('#cidadenova').returnValue = ''; $('#cidadenova').showModal();
+};
+$('#cidadenova').onclose = () => {
+  const name = $('#nomecidade').value.trim();
+  if ($('#cidadenova').returnValue !== 'ok' || !name) return;
+  const city = { id: 'c' + Date.now(), name, type: $('input[name=tipo]:checked').value };
+  raw.setItem('cidades', JSON.stringify([...cities.slice(2), city]));
+  location.search = '?cidade=' + city.id;
+};
+if (PROJECT) {
+  $('#abrir').textContent = 'Abrir casa'; $('#titulonovo').textContent = 'Novo grupo de tarefas'; $('#notas').textContent = 'Descrição e anotações';
+  $('#nome').placeholder = 'Ex.: Login'; $('#nick').placeholder = '';
+}
 topics.forEach((t, i) => $('#ir').add(new Option(t.name, i)));
 $('#ir').onchange = e => { const t = topics[e.target.value]; e.target.value = ''; e.target.blur(); if (t) openTopic(t); };
 $('#hora').onchange = e => e.target.blur();
@@ -227,8 +370,14 @@ $('#hora').onchange = e => e.target.blur();
 const keys = new Set();
 const DIRS = { arrowleft: [-1, 0], a: [-1, 0], arrowright: [1, 0], d: [1, 0], arrowup: [0, -1], w: [0, -1], arrowdown: [0, 1], s: [0, 1] };
 addEventListener('keydown', e => {
-  if (dlg.open || criar.open || /SELECT|BUTTON/.test(e.target.tagName)) return;
+  if (document.querySelector('dialog[open]') || /SELECT|BUTTON/.test(e.target.tagName)) return;
   const k = e.key.toLowerCase();
+  if (build) {
+    if (DIRS[k]) { e.preventDefault(); moveCursor(...DIRS[k]); }
+    if (k === 'enter' && !e.repeat) { e.preventDefault(); place(build.lot); }
+    if (k === 'escape') endBuild();
+    return;
+  }
   if (DIRS[k]) { keys.add(k); e.preventDefault(); }
   if (k === 'e' && !e.repeat) toggleCar();
   if (k === 'enter' && doorAt()) { e.preventDefault(); openTopic(doorAt()); }
@@ -237,18 +386,39 @@ addEventListener('keyup', e => keys.delete(e.key.toLowerCase()));
 addEventListener('blur', () => keys.clear());
 
 /* ---------- desenho ---------- */
+// o topo sobra 30 px para a barra não cobrir a primeira rua
+function camTarget(x, y, vw, vh) {
+  const clamp = (v, min, max) => max < min ? (min + max) / 2 : Math.max(min, Math.min(v, max));
+  return { x: clamp(x - vw / S / 2, 0, W - vw / S), y: clamp(y - vh / S / 2, -30, H - vh / S) };
+}
+let cam = null;
+function follow(dt) {
+  const [x, y] = build ? lotXY(...build.lot) : [me.x, me.y];
+  const to = camTarget(x, y, cv.width, cv.height), k = cam ? 1 - Math.exp(-dt * 8) : 1;
+  cam = cam || { ...to };
+  cam.x += (to.x - cam.x) * k; cam.y += (to.y - cam.y) * k;
+}
 function draw(now) {
   const vw = cv.width, vh = cv.height;
-  const clamp = (v, max) => max < 0 ? max / 2 : Math.max(0, Math.min(v, max));
-  const camX = Math.round(clamp(me.x - vw / S / 2, W - vw / S)), camY = Math.round(clamp(me.y - vh / S / 2, H + 30 - vh / S) - (me.y < vh / S / 2 ? 30 : 0));
+  const camX = Math.round(cam.x * S) / S, camY = Math.round(cam.y * S) / S;
   g.imageSmoothingEnabled = false;
   g.fillStyle = tint('#79b851', period()); g.fillRect(0, 0, vw, vh);
-  const blit = (img, x, y) => g.drawImage(img, Math.round(x - camX) * S, Math.round(y - camY) * S, img.width * S, img.height * S);
+  const blit = (img, x, y) => g.drawImage(img, Math.round((x - camX) * S), Math.round((y - camY) * S), img.width * S, img.height * S);
   blit(ground(), 0, 0);
   const things = [
     ...trees.filter(a => !topics.some(t => Math.abs(t.x - a.x) < 12 && Math.abs(t.y - a.y) < 20)).map(t => ({ y: t.y, f: () => blit(tree(), t.x - 7, t.y - 20) })),
     ...topics.map(t => ({ y: t.y, f: () => {
       const img = building(t), x = t.x - img.width / 2, y = t.y - img.height;
+      const k = t.anim ? Math.min(1, (now - t.anim) / 1600) : 1;
+      if (k < 1) {   // sobe do chão, com andaime e poeira
+        const rows = Math.max(1, Math.round(img.height * (.35 + .65 * k)));
+        g.drawImage(img, 0, 0, img.width, rows, Math.round((x - camX) * S), Math.round((t.y - rows - camY) * S), img.width * S, rows * S);
+        g.fillStyle = '#a86f2c';
+        for (const sx of [x - 2, x + img.width]) g.fillRect((sx - camX) * S, (y - camY) * S, 2 * S, img.height * S);
+        g.fillStyle = '#e8dcc0';
+        for (let i = 0; i < 8; i++) g.fillRect((x + (i * 13 + now / 40) % img.width - camX) * S, (t.y - 3 - (i * 5 + now / 30) % 12 - camY) * S, 3 * S, 3 * S);
+        return;
+      }
       blit(img, x, y);
       g.font = '600 12px Placa, system-ui'; g.textAlign = 'center'; g.textBaseline = 'middle';
       g.fillStyle = period() === 'noite' ? '#fff' : '#1d1c26';
@@ -260,8 +430,18 @@ function draw(now) {
   ];
   if (!me.driving) things.push({ y: me.y, f: () => blit(person(me.moving && now % 300 < 150 ? 1 : 0), me.x - 5, me.y - 16) });
   things.sort((a, b) => a.y - b.y).forEach(t => t.f());
-  const door = doorAt();
-  const text = door ? `${door.name} · Enter para entrar`
+  if (build) {
+    const rect = l => { const [x, y] = lotXY(...l); return [(x - 26 - camX) * S, (y - 59 - camY) * S, 52 * S, 62 * S]; };
+    g.lineWidth = 2; g.strokeStyle = '#ffffffaa'; g.fillStyle = '#ffffff22';
+    for (const l of freeLots(build.topic)) { g.fillRect(...rect(l)); g.strokeRect(...rect(l)); }
+    const [x, y] = lotXY(...build.lot), img = building(build.ghost);
+    g.globalAlpha = .8; blit(img, x - img.width / 2, y - img.height); g.globalAlpha = 1;
+    g.lineWidth = 6; g.strokeStyle = '#2b2233'; g.strokeRect(...rect(build.lot));
+    g.lineWidth = 3; g.strokeStyle = '#ffe27a'; g.strokeRect(...rect(build.lot));
+  }
+  const door = !build && doorAt();
+  const text = build ? 'Clique num terreno, ou setas e Enter' : door ? `${door.name} · Enter para entrar`
+    : !topics.length ? 'Cidade vazia: clique em Construir'
     : me.driving ? 'Setas ou WASD para dirigir · E para descer'
     : Math.hypot(me.x - car.x, me.y - car.y) < 32 ? 'E para entrar no carro' : 'Vá até a porta de um tópico';
   if ($('#dica').textContent !== text) $('#dica').textContent = text;
@@ -269,8 +449,9 @@ function draw(now) {
 let last = 0;
 function frame(now) {
   const dt = Math.min(50, now - last) / 1000; last = now;
-  const k = [...keys].pop(), [dx, dy] = dlg.open || criar.open || !k ? [0, 0] : DIRS[k];
+  const k = [...keys].pop(), [dx, dy] = document.querySelector('dialog[open]') || build || !k ? [0, 0] : DIRS[k];
   move(dx, dy, dt * (me.driving ? 130 : 60));
+  follow(dt);
   draw(now);
   requestAnimationFrame(frame);
 }
@@ -278,9 +459,21 @@ const resize = () => { cv.width = innerWidth; cv.height = innerHeight; };
 addEventListener('resize', resize); resize();
 
 /* ---------- autoteste: abrir com ?teste ---------- */
-const q = new URLSearchParams(location.search);
 if (q.has('hora')) $('#hora').value = q.get('hora');
-if (q.has('teste')) {
+if (q.has('teste') && PROJECT) {
+  const fails = [], check = (ok, msg) => { if (!ok) fails.push(msg); };
+  check([0, 5, 6, 10, 11, 20].map(levelOf).join('') === '112233', 'faixas');
+  const t = topics.find(t => t.name === 'Login'), saved = store.getItem('tarefas:Login');
+  openTopic(t); t.tasks = sampleTasks('Login');
+  for (let i = 0; i < 3; i++) addTask('x' + i);
+  check(t.tasks.length === 6 && t.level === 2 && t.grew, 'casa vira sobrado');
+  t.tasks.forEach(k => k.s = 'sei'); saveTasks(); check(t.state === 'sei' && t.level === 2, 'concluir não encolhe');
+  while (addTask('y'));
+  check(t.tasks.length === 20 && $('#add').disabled, 'limite de 20');
+  saved === null ? store.removeItem('tarefas:Login') : store.setItem('tarefas:Login', saved);
+  dlg.close();
+  document.title = fails.length ? 'FALHOU: ' + fails.join('; ') : 'TESTE OK';
+} else if (q.has('teste')) {
   const check = (ok, msg) => { if (!ok) fails.push(msg); }, fails = [];
   check(periodOf(5) === 'manha' && periodOf(12) === 'dia' && periodOf(18) === 'noite' && periodOf(4) === 'noite', 'horários');
   const go = (dx, dy, n) => { for (let i = 0; i < n; i++) move(dx, dy, 1); };
@@ -296,6 +489,15 @@ if (q.has('teste')) {
   const novo = addTopic('Direito administrativo', 'Dir. Adm.');
   check(novo && novo.nick === 'Dir. Adm.' && topics.length === n + 1, 'criar tópico com apelido');
   check(!addTopic('hooks', ''), 'nome repetido');
+  const free = freeLots()[3], hooksLot = hooks.lot;
+  startBuild({ name: 'Teste de obra', nick: '' }); build.lot = free; place(free);
+  const obra = topics.at(-1); check(obra.name === 'Teste de obra' && String(obra.lot) === String(free) && !build, 'construir no terreno escolhido');
+  startBuild({ topic: hooks }); moveCursor(1, 0); endBuild(); check(hooks.lot === hooksLot, 'cancelar não move');
+  const dest = freeLots()[0]; startBuild({ topic: hooks }); place(dest); check(String(hooks.lot) === String(dest), 'mudar de lugar');
+  moveTopic(hooks, hooksLot); store.removeItem('lugar:Hooks'); topics.pop(); created.pop();
+  let prev = camTarget(0, 0, 1280, 800).y, jump = 0;
+  for (let y = 1; y < H; y++) { const v = camTarget(0, y, 1280, 800).y; jump = Math.max(jump, Math.abs(v - prev)); prev = v; }
+  check(jump <= 1, 'câmera salta ' + jump);
   // o teste não deixa dados salvos (o tópico segue na tela até recarregar)
   created.pop(); before === null ? store.removeItem('novos') : store.setItem('novos', before);
   store.removeItem('apelido:Direito administrativo');
